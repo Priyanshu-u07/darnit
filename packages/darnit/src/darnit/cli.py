@@ -103,6 +103,37 @@ def format_result_text(result: dict) -> str:
     return f"  {icon} {control_id}: {status}{pending_tag}{ec_tag} - {details}"
 
 
+def format_step_trace(result: dict) -> list[str]:
+    """One line per step the control ran, from its pass_history (``--trace``, #505).
+
+    Each line gives the step's position and type, its outcome, whether that
+    outcome concluded the control, what the step may conclude, its authority,
+    and its message. Keys a result serialized before #505 lacks read ``?``.
+    """
+    history = result.get("pass_history") or []
+    if not history:
+        return ["      (no steps recorded)"]
+    lines = []
+    for position, attempt in enumerate(history):
+        index = attempt.get("step_index", position)
+        handlers = [c.removeprefix("handler:") for c in attempt.get("checks_performed", [])]
+        step = ", ".join(handlers) or "?"
+        outcome = str(attempt.get("result", {}).get("outcome", "?")).upper()
+        concluded = attempt.get("concluded")
+        verdict = "?" if concluded is None else "concluded" if concluded else "did not conclude"
+        allowed = attempt.get("effective_outcomes")
+        may = "?" if allowed is None else ", ".join(o.upper() for o in allowed) or "nothing"
+        authority = attempt.get("authority", "?")
+        duration = attempt.get("duration_ms")
+        timing = f", {duration} ms" if duration is not None else ""
+        message = attempt.get("result", {}).get("message") or ""
+        lines.append(
+            f"      step {index} {step}: {outcome}, {verdict} "
+            f"(may conclude: {may}; {authority}{timing})" + (f" - {message}" if message else "")
+        )
+    return lines
+
+
 def audited_repository(repo_path: Path, target: str | None) -> dict[str, str]:
     """Which repository an audit's platform checks ask about, and where that came from (#344).
 
@@ -140,11 +171,17 @@ def format_results_text(
     framework_name: str,
     show_all: bool = False,
     repository: dict[str, str] | None = None,
+    trace: bool = False,
 ) -> str:
-    """Format all results for text output."""
+    """Format all results for text output; with ``trace``, each result's steps follow it."""
     lines = [f"\n=== {framework_name} Audit Results ===\n"]
     if repository:
         lines.append(format_audited_repository(repository) + "\n")
+
+    def add(r: CheckResult) -> None:
+        lines.append(format_result_text(r))
+        if trace:
+            lines.extend(format_step_trace(r))
 
     # Group by status
     by_status = {}
@@ -170,32 +207,32 @@ def format_results_text(
     if "FAIL" in by_status:
         lines.append("\n--- Failures ---")
         for r in by_status["FAIL"]:
-            lines.append(format_result_text(r))
+            add(r)
 
     # Show pending (model judgment or confirmation)
     if "PENDING" in by_status:
         lines.append(f"\n--- Pending ({len(by_status['PENDING'])}) ---")
         for r in by_status["PENDING"]:
-            lines.append(format_result_text(r))
+            add(r)
 
     # Show warnings
     if "WARN" in by_status:
         lines.append("\n--- Warnings ---")
         for r in by_status["WARN"]:
-            lines.append(format_result_text(r))
+            add(r)
 
     # Show errors
     if "ERROR" in by_status:
         lines.append(f"\n--- Errors ({len(by_status['ERROR'])}) ---")
         for r in by_status["ERROR"]:
-            lines.append(format_result_text(r))
+            add(r)
 
     # Show passes
     if "PASS" in by_status:
         lines.append(f"\n--- Passed ({len(by_status['PASS'])}) ---")
         passes = by_status["PASS"] if show_all else by_status["PASS"][:10]
         for r in passes:
-            lines.append(format_result_text(r))
+            add(r)
         if not show_all and len(by_status["PASS"]) > 10:
             lines.append(
                 f"  ... and {len(by_status['PASS']) - 10} more "
@@ -210,7 +247,7 @@ def format_results_text(
                 continue
             lines.append(f"\n--- {status} ({len(group)}) ---")
             for r in group:
-                lines.append(format_result_text(r))
+                add(r)
 
     return "\n".join(lines)
 
@@ -503,7 +540,14 @@ def cmd_audit(args: argparse.Namespace) -> int:
         if hasattr(sys.stdout, "reconfigure"):
             sys.stdout.reconfigure(errors="replace")
         sys.stdout.write(
-            format_results_text(results, config.framework_name, show_all=args.show_all, repository=repository) + "\n"
+            format_results_text(
+                results,
+                config.framework_name,
+                show_all=args.show_all,
+                repository=repository,
+                trace=getattr(args, "trace", False),
+            )
+            + "\n"
         )
         sys.stdout.write(format_audit_metadata_text(metadata) + "\n")
 
@@ -1948,6 +1992,12 @@ def create_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="List every check in text output: show all passed checks (no truncation) "
              "and include N/A checks. Useful for documenting full OSPS Baseline conformance.",
+    )
+    audit_parser.add_argument(
+        "--trace",
+        action="store_true",
+        help="In text output, list each step a check ran: its outcome, whether it concluded, "
+             "what it may conclude, and its authority. JSON output always carries these in pass_history.",
     )
     audit_parser.add_argument(
         "--profile", "-p",

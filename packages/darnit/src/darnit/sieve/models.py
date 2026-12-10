@@ -85,6 +85,15 @@ class PassAttempt:
     checks_performed: list[str]  # Human-readable list of what was checked
     result: PassResult
     duration_ms: int | None = None
+    # Issue #505: how the orchestrator weighed this step. The step's position
+    # in the control's step list, its effective set (what it may conclude:
+    # "pass", "fail"), whether its outcome concluded the control, and its
+    # authority ("dispositive" only when it concluded). None when the
+    # producer did not apply the execution rule.
+    step_index: int | None = None
+    effective_outcomes: list[str] | None = None
+    concluded: bool | None = None
+    authority: str | None = None
 
 
 @dataclass
@@ -137,6 +146,13 @@ class PassHistoryEntry(TypedDict):
     checks_performed: list[str]
     result: PassHistoryResult
     duration_ms: int | None
+
+    # Issue #505, additive: absent on entries serialized before it, and on
+    # entries whose producer did not apply the execution rule.
+    step_index: NotRequired[int]
+    effective_outcomes: NotRequired[list[str]]
+    concluded: NotRequired[bool]
+    authority: NotRequired[str]
 
 
 class CheckResult(TypedDict):
@@ -301,20 +317,31 @@ class SieveResult:
         if self.confirmation is not None:
             result["confirmation"] = dict(self.confirmation)
         if self.pass_history:
-            result["pass_history"] = [
-                {
-                    "phase": attempt.phase.value,
-                    "checks_performed": attempt.checks_performed,
-                    "result": {
-                        "outcome": attempt.result.outcome.value,
-                        "message": attempt.result.message,
-                        "confidence": attempt.result.confidence,
-                    },
-                    "duration_ms": attempt.duration_ms,
-                }
-                for attempt in self.pass_history
-            ]
+            result["pass_history"] = [_pass_history_entry(attempt) for attempt in self.pass_history]
         return result
+
+
+def _pass_history_entry(attempt: PassAttempt) -> PassHistoryEntry:
+    """One pass_history entry; the issue #505 keys only when the producer set them."""
+    entry: PassHistoryEntry = {
+        "phase": attempt.phase.value,
+        "checks_performed": attempt.checks_performed,
+        "result": {
+            "outcome": attempt.result.outcome.value,
+            "message": attempt.result.message,
+            "confidence": attempt.result.confidence,
+        },
+        "duration_ms": attempt.duration_ms,
+    }
+    if attempt.step_index is not None:
+        entry["step_index"] = attempt.step_index
+    if attempt.effective_outcomes is not None:
+        entry["effective_outcomes"] = list(attempt.effective_outcomes)
+    if attempt.concluded is not None:
+        entry["concluded"] = attempt.concluded
+    if attempt.authority is not None:
+        entry["authority"] = attempt.authority
+    return entry
 
 
 @dataclass

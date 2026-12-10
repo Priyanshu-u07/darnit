@@ -25,40 +25,56 @@
       "ospsLevel": 1,
       "passHistory": [
         {
+          "authority": "suggestive",
           "checks_performed": [
             "handler:file_exists"
           ],
+          "concluded": false,
           "duration_ms": "<SCRUBBED-DURATION>",
+          "effective_outcomes": [
+            "fail"
+          ],
           "phase": "deterministic",
           "result": {
             "confidence": 1.0,
             "message": "Required file found: README.md",
             "outcome": "pass"
-          }
+          },
+          "step_index": 0
         },
         {
+          "authority": "suggestive",
           "checks_performed": [
             "handler:regex"
           ],
+          "concluded": false,
           "duration_ms": "<SCRUBBED-DURATION>",
+          "effective_outcomes": [
+            "fail"
+          ],
           "phase": "pattern",
           "result": {
             "confidence": 0.7,
             "message": "Pattern not found in any file",
             "outcome": "inconclusive"
-          }
+          },
+          "step_index": 1
         },
         {
+          "authority": "suggestive",
           "checks_performed": [
             "handler:llm_eval"
           ],
+          "concluded": false,
           "duration_ms": "<SCRUBBED-DURATION>",
+          "effective_outcomes": [],
           "phase": "llm",
           "result": {
             "confidence": null,
             "message": "LLM consultation requested",
             "outcome": "inconclusive"
-          }
+          },
+          "step_index": 2
         }
       ],
       "status": "PENDING"
@@ -92,16 +108,22 @@
       "ospsLevel": 1,
       "passHistory": [
         {
+          "authority": "dispositive",
           "checks_performed": [
             "handler:file_exists"
           ],
+          "concluded": true,
           "duration_ms": "<SCRUBBED-DURATION>",
+          "effective_outcomes": [
+            "fail"
+          ],
           "phase": "deterministic",
           "result": {
             "confidence": 1.0,
             "message": "None of the required files found: ['LICENSE', 'LICENSE.md', 'LICENSE.txt', 'LICENCE', 'LICENCE.md', 'LICENCE.txt', 'COPYING', 'COPYING.md', 'COPYING.txt', 'license', 'license.md', 'license.txt', 'licence', 'licence.md', 'licence.txt', 'copying', 'copying.md', 'copying.txt']",
             "outcome": "fail"
-          }
+          },
+          "step_index": 0
         }
       ],
       "resolvingPassHandler": "file_exists",

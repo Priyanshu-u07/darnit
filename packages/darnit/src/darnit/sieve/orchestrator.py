@@ -62,6 +62,12 @@ class StepDisposition(str, Enum):
     TERMINATE_ERROR = "terminate_error"
 
 
+# The dispositions that conclude the control at this step.
+_CONCLUDING_DISPOSITIONS = frozenset(
+    {StepDisposition.CONCLUDE_PASS, StepDisposition.CONCLUDE_FAIL, StepDisposition.CONCLUDE_WARN}
+)
+
+
 def resolve_step_result(
     handler_status: HandlerResultStatus,
     allowed: frozenset[str],
@@ -410,6 +416,10 @@ class SieveOrchestrator:
                             message=message,
                             evidence={"handler": invocation.handler},
                         ),
+                        step_index=pass_index,
+                        effective_outcomes=[],
+                        concluded=False,
+                        authority="suggestive",
                     )
                 )
                 last_error_class = "missing_tool"
@@ -513,30 +523,6 @@ class SieveOrchestrator:
 
             duration_ms = int((time.time() - start_time) * 1000)
 
-            # Record attempt
-            pass_result = PassResult(
-                phase=phase,
-                outcome=_handler_status_to_outcome(handler_result.status),
-                message=handler_result.message,
-                evidence=handler_result.evidence,
-                confidence=handler_result.confidence,
-                details=handler_result.details,
-            )
-            pass_history.append(
-                PassAttempt(
-                    phase=phase,
-                    checks_performed=[f"handler:{invocation.handler}"],
-                    result=pass_result,
-                    duration_ms=duration_ms,
-                )
-            )
-
-            # Accumulate evidence
-            if handler_result.evidence:
-                accumulated_evidence.update(handler_result.evidence)
-                handler_ctx.gathered_evidence.update(handler_result.evidence)
-                context.gathered_evidence.update(handler_result.evidence)
-
             # Feature 041: what this step may conclude for this control is its
             # type's ceiling narrowed by the step's declarations (widened only
             # by a recorded promotion). A handler may narrow its own result
@@ -552,6 +538,39 @@ class SieveOrchestrator:
                 allowed=allowed,
                 is_last_step=is_last_step,
             )
+
+            # Record attempt, with how the execution rule weighed it (#505),
+            # so a reader of pass_history sees why a step did or did not
+            # conclude without re-deriving the effective set. Authority is
+            # per claim: a step is dispositive only when its outcome
+            # concluded, so evidence never reads as proof.
+            concluded = disposition in _CONCLUDING_DISPOSITIONS
+            pass_result = PassResult(
+                phase=phase,
+                outcome=_handler_status_to_outcome(handler_result.status),
+                message=handler_result.message,
+                evidence=handler_result.evidence,
+                confidence=handler_result.confidence,
+                details=handler_result.details,
+            )
+            pass_history.append(
+                PassAttempt(
+                    phase=phase,
+                    checks_performed=[f"handler:{invocation.handler}"],
+                    result=pass_result,
+                    duration_ms=duration_ms,
+                    step_index=pass_index,
+                    effective_outcomes=sorted(allowed),
+                    concluded=concluded,
+                    authority="dispositive" if concluded else "suggestive",
+                )
+            )
+
+            # Accumulate evidence
+            if handler_result.evidence:
+                accumulated_evidence.update(handler_result.evidence)
+                handler_ctx.gathered_evidence.update(handler_result.evidence)
+                context.gathered_evidence.update(handler_result.evidence)
 
             if disposition == StepDisposition.CONCLUDE_PASS:
                 sieve_result = SieveResult(
