@@ -30,8 +30,11 @@ dependencies = [
     #                module (#573).
     #   1.8.0, 1.9.x get_language returns the pack's own Language type, which
     #                py-tree-sitter cannot use.
-    # <3: 2.x is tested; a new major is not assumed to keep get_language.
-    "tree-sitter-language-pack>=1.5,!=1.6.3,!=1.8.0,!=1.9.*,<3",
+    # <2.1: 2.1.x ships only manylinux_2_38 wheels, so on glibc < 2.38
+    #   (Debian 12, Ubuntu 22.04, RHEL 9) pip falls back to the sdist and
+    #   fails compiling its Rust extension. 2.0.x is tested and ships
+    #   manylinux_2_34 wheels, like every allowed release from 1.5.
+    "tree-sitter-language-pack>=1.5,!=1.6.3,!=1.8.0,!=1.9.*,<2.1",
 ]
 
 [project.urls]
