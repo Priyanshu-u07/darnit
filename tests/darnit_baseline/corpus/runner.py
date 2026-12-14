@@ -31,11 +31,10 @@ import sys
 import tempfile
 import tomllib
 from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
-from unittest import mock
 
 from tests.conftest_helpers import write_stand_in_tool
 
@@ -170,6 +169,7 @@ class StepRow:
     incorrect: int = 0
     false_pass: int = 0
     false_pass_fixtures: list[str] = field(default_factory=list)
+    on_not_pass_fixture: int = 0
 
 
 @dataclass
@@ -431,62 +431,35 @@ def _control_registry_restored() -> Iterator[None]:
         audit._toml_controls_registered.update(saved_registered)
 
 
-@contextmanager
-def _observe_steps(sink: list[StepObservation]) -> Iterator[None]:
-    """Record every executed step's handler outcome and whether it concluded.
+def steps_from_results(results: list[dict[str, Any]], controls: list[Any]) -> list[StepObservation]:
+    """Every step the audit recorded, with its outcome and whether it concluded.
 
-    The orchestrator computes each step's effective set right after the
-    handler runs and then resolves the step's disposition; wrapping those two
-    calls identifies the step (by identity in the control's invocation list)
-    and its raw outcome without changing either.
+    Each ``pass_history`` entry records its step's index and whether it
+    concluded (#505), so the runner reads them from the audit's own output
+    instead of wrapping orchestrator internals. The handler name comes from
+    the control's own step at that index, not from the entry's display text.
+
+    A step whose type is not registered (an operator step for a plugin that is
+    not installed) is recorded as an ERROR that did not conclude, and is
+    counted here too: feature 044 never skips a step silently. An entry
+    without ``step_index`` is not a step of the control and is skipped.
     """
-    from darnit.sieve import orchestrator as orch
-
-    concluding = {
-        orch.StepDisposition.CONCLUDE_PASS,
-        orch.StepDisposition.CONCLUDE_FAIL,
-        orch.StepDisposition.CONCLUDE_WARN,
-    }
-    current: list[Any] = []
-    pending: list[tuple[str, int | None, str]] = []
-    original_dispatch = orch.SieveOrchestrator._dispatch_handler_invocations
-    original_effective = orch.effective_outcomes
-    original_resolve = orch.resolve_step_result
-
-    def dispatch(self: Any, control_spec: Any, context: Any) -> Any:
-        current.append(control_spec)
-        try:
-            return original_dispatch(self, control_spec, context)
-        finally:
-            current.pop()
-
-    def effective(info: Any, step: Any) -> frozenset[str]:
-        if current:
-            invocations = current[-1].metadata.get("handler_invocations") or []
-            index = next((i for i, s in enumerate(invocations) if s is step), None)
-            pending[:] = [(current[-1].control_id, index, step.handler)]
-        return original_effective(info, step)
-
-    def resolve(handler_status: Any, allowed: frozenset[str], is_last_step: bool = False) -> Any:
-        disposition = original_resolve(handler_status=handler_status, allowed=allowed, is_last_step=is_last_step)
-        if pending:
-            control_id, index, handler = pending.pop()
-            sink.append(
+    invocations = {c.control_id: c.metadata.get("handler_invocations") or [] for c in controls}
+    observations = []
+    for result in results:
+        for entry in result.get("pass_history") or []:
+            if "step_index" not in entry:
+                continue
+            observations.append(
                 StepObservation(
-                    control_id=control_id,
-                    step_index=index,
-                    handler=handler,
-                    outcome=str(getattr(handler_status, "value", handler_status)).upper(),
-                    concluded=disposition in concluding,
+                    control_id=result["id"],
+                    step_index=entry["step_index"],
+                    handler=invocations[result["id"]][entry["step_index"]].handler,
+                    outcome=str(entry["result"]["outcome"]).upper(),
+                    concluded=bool(entry.get("concluded")),
                 )
             )
-        return disposition
-
-    with ExitStack() as stack:
-        stack.enter_context(mock.patch.object(orch.SieveOrchestrator, "_dispatch_handler_invocations", dispatch))
-        stack.enter_context(mock.patch.object(orch, "effective_outcomes", effective))
-        stack.enter_context(mock.patch.object(orch, "resolve_step_result", resolve))
-        yield
+    return observations
 
 
 def _write_tools(bin_dir: Path, tools: dict[str, dict[str, Any]]) -> None:
@@ -553,7 +526,6 @@ def run_fixture(fixture: Fixture, framework: Framework) -> FixtureRun:
     from darnit.core.utils import RecordedGhApi, set_gh_api_responder
     from darnit.tools.audit import run_sieve_audit
 
-    observations: list[StepObservation] = []
     refused: list[str] = []
     with tempfile.TemporaryDirectory(prefix="darnit-corpus-") as scratch_name:
         scratch = Path(scratch_name).resolve()
@@ -587,7 +559,6 @@ def run_fixture(fixture: Fixture, framework: Framework) -> FixtureRun:
                 _environment(env),
                 _control_registry_restored(),
                 _plugin_registrations(fixture.plugin, refused),
-                _observe_steps(observations),
             ):
                 results, _summary = run_sieve_audit(
                     OWNER,
@@ -606,7 +577,7 @@ def run_fixture(fixture: Fixture, framework: Framework) -> FixtureRun:
     return FixtureRun(
         fixture=fixture,
         results={r["id"]: dict(r) for r in results},
-        steps=observations,
+        steps=steps_from_results(results, framework.controls),
         refused_registrations=refused,
     )
 
@@ -682,6 +653,8 @@ def measure(framework: Framework, fixtures: list[Fixture], version: str) -> Corp
                 row.correct += 1
             elif verdict == "incorrect":
                 row.incorrect += 1
+            if label.expected in _NOT_PASS_LABELS:
+                row.on_not_pass_fixture += 1
             if obs.outcome == "PASS" and label.expected in _NOT_PASS_LABELS:
                 row.false_pass += 1
                 row.false_pass_fixtures.append(fixture.name)
@@ -760,6 +733,59 @@ def _summarize_steps(framework: Framework, rows: list[StepRow]) -> list[StepSumm
                 )
             )
     return summaries
+
+
+@dataclass
+class Coverage:
+    """How much of a framework the corpus measures.
+
+    A step is tested when it produced an outcome other than ERROR on at least
+    one fixture that labels its control: a step that only errored (a crashed
+    handler, a missing tool, or a step type that is not registered) measured
+    nothing. A step that may conclude PASS is exposed when it was tested on a
+    fixture labelled FAIL or NOT_PASS, the only place a false PASS can show.
+    The gate guards exactly those steps, so an unexposed one is unguarded.
+    """
+
+    framework: str
+    steps: int
+    steps_tested: int
+    pass_capable: int
+    pass_capable_exposed: int
+    untested_steps: list[tuple[str, int, str]]
+    unexposed_pass_steps: list[tuple[str, int, str]]
+
+    def describe(self) -> str:
+        return (
+            f"{self.framework}: {self.steps_tested} of {self.steps} steps tested; "
+            f"{self.pass_capable_exposed} of {self.pass_capable} steps that may conclude PASS "
+            "tested on a FAIL or NOT_PASS fixture"
+        )
+
+
+def coverage(report: CorpusReport) -> Coverage:
+    tested: set[tuple[str, int]] = set()
+    exposed: set[tuple[str, int]] = set()
+    for row in report.rows:
+        if row.outcome == "ERROR":
+            continue
+        tested.add((row.control_id, row.step_index))
+        if row.on_not_pass_fixture:
+            exposed.add((row.control_id, row.step_index))
+    pass_capable = [s for s in report.steps if s.may_conclude_pass]
+    return Coverage(
+        framework=", ".join(report.frameworks),
+        steps=len(report.steps),
+        steps_tested=sum((s.control_id, s.step_index) in tested for s in report.steps),
+        pass_capable=len(pass_capable),
+        pass_capable_exposed=sum((s.control_id, s.step_index) in exposed for s in pass_capable),
+        untested_steps=[
+            (s.control_id, s.step_index, s.handler) for s in report.steps if (s.control_id, s.step_index) not in tested
+        ],
+        unexposed_pass_steps=[
+            (s.control_id, s.step_index, s.handler) for s in pass_capable if (s.control_id, s.step_index) not in exposed
+        ],
+    )
 
 
 def gate(report: CorpusReport, known: list[KnownFalsePass]) -> tuple[list[Violation], list[KnownFalsePass]]:

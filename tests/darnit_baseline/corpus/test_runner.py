@@ -20,10 +20,12 @@ from tests.darnit_baseline.corpus.runner import (
     Framework,
     KnownFalsePass,
     corpus_version,
+    coverage,
     framework_from_toml,
     gate,
     load_fixture,
     run_corpus,
+    run_fixture,
 )
 
 SYNTHETIC_TOML = """
@@ -260,6 +262,51 @@ def test_plugin_registration_is_refused_and_registry_restored(framework: Framewo
     assert {c.control_id: c for c in report.controls}["SYN-06"].status != "PASS"
     assert registry.get("manual") is manual
     assert registry.refused_registrations == refused_before
+
+
+def test_unregistered_step_is_observed_as_error_that_did_not_conclude(framework: Framework, corpus: Path) -> None:
+    """A step whose type is not registered is counted, not skipped (feature 044), and never concludes."""
+    control = next(c for c in framework.controls if c.control_id == "SYN-06")
+    steps = control.metadata["handler_invocations"]
+    steps[0] = steps[0].model_copy(update={"handler": "not-installed"})
+    path = _fixture(corpus, "unregistered", _label("SYN-06", "NOT_PASS"))
+
+    run = run_fixture(load_fixture(path), framework)
+
+    observed = [s for s in run.steps if s.control_id == "SYN-06"]
+    assert [(s.step_index, s.handler, s.outcome, s.concluded) for s in observed] == [
+        (0, "not-installed", "ERROR", False)
+    ]
+    assert run.results["SYN-06"]["status"] != "PASS"
+
+
+def test_coverage_counts_steps_that_measured_something(framework: Framework, corpus: Path) -> None:
+    """Unlabelled controls and steps that only produced ERROR (here: an unregistered step type,
+    and a gh_api step with no recording) are not tested."""
+    control = next(c for c in framework.controls if c.control_id == "SYN-06")
+    steps = control.metadata["handler_invocations"]
+    steps[0] = steps[0].model_copy(update={"handler": "not-installed"})
+    labels = _label("SYN-02", "PASS") + _label("SYN-03", "NOT_PASS") + _label("SYN-06", "NOT_PASS")
+    _fixture(corpus, "labelled", labels, {"README.md": "# P\n"})
+
+    cov = coverage(run_corpus(framework, corpus))
+
+    assert (cov.steps, cov.steps_tested) == (6, 1)
+    assert ("SYN-02", 0, "file_exists") not in cov.untested_steps
+    assert ("SYN-03", 0, "gh_api") in cov.untested_steps
+    assert ("SYN-06", 0, "not-installed") in cov.untested_steps
+
+
+def test_pass_capable_step_is_exposed_only_on_a_not_pass_fixture(framework: Framework, corpus: Path) -> None:
+    """A step that may conclude PASS is guarded by the gate only once it ran where a false PASS could show."""
+    _fixture(corpus, "good", _label("SYN-01", "PASS"), {"README.md": "# Project\n"})
+    first = coverage(run_corpus(framework, corpus))
+    assert ("SYN-01", 0, "file_exists") in first.unexposed_pass_steps
+
+    _fixture(corpus, "missing", _label("SYN-01", "FAIL"))
+    second = coverage(run_corpus(framework, corpus))
+    assert ("SYN-01", 0, "file_exists") not in second.unexposed_pass_steps
+    assert second.pass_capable_exposed == first.pass_capable_exposed + 1
 
 
 def test_corpus_version_covers_labels(corpus: Path) -> None:

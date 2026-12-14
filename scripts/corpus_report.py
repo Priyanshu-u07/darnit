@@ -13,6 +13,7 @@ Exit Codes:
 
 Usage:
     uv run python scripts/corpus_report.py [--format markdown|json] [--output PATH]
+        [--framework NAME --corpus DIR]
 """
 
 from __future__ import annotations
@@ -27,9 +28,12 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from tests.darnit_baseline.corpus.runner import (  # noqa: E402
+    CORPUS_ROOT,
     CorpusReport,
+    Coverage,
     KnownFalsePass,
     Violation,
+    coverage,
     gate,
     load_framework,
     load_known_false_pass,
@@ -51,7 +55,9 @@ def _step(step_index: int | None, handler: str) -> str:
     return "inferred_from" if step_index is None else f"pass[{step_index}] {handler}"
 
 
-def render_markdown(report: CorpusReport, unexpected: list[Violation], stale: list[KnownFalsePass]) -> str:
+def render_markdown(
+    report: CorpusReport, unexpected: list[Violation], stale: list[KnownFalsePass], cov: Coverage | None = None
+) -> str:
     labels: dict[str, int] = {}
     for meta in report.fixtures.values():
         for expected, count in meta["labels"].items():
@@ -101,6 +107,27 @@ def render_markdown(report: CorpusReport, unexpected: list[Violation], stale: li
         )
         out.append("")
 
+    if cov is not None:
+        out += [
+            "## Coverage",
+            "",
+            "A step is tested when it produced an outcome other than ERROR on a fixture that labels its",
+            "control. A step that may conclude PASS is exposed when it was tested on a fixture labelled",
+            "FAIL or NOT_PASS: only there can a false PASS show, so the gate guards only exposed steps.",
+            "",
+            f"- Steps tested: {cov.steps_tested} of {cov.steps}",
+            f"- Steps that may conclude PASS, exposed: {cov.pass_capable_exposed} of {cov.pass_capable}",
+            "",
+        ]
+        if cov.unexposed_pass_steps:
+            out += _table(
+                ["Control", "Step that may conclude PASS, not exposed"],
+                [[c, _step(i, h)] for c, i, h in cov.unexposed_pass_steps],
+            )
+            out.append("")
+        if cov.untested_steps:
+            out += _table(["Control", "Untested step"], [[c, _step(i, h)] for c, i, h in cov.untested_steps])
+            out.append("")
     out += [
         "## Control results against labels",
         "",
@@ -172,11 +199,15 @@ def main() -> int:
     parser.add_argument("--format", choices=("markdown", "json"), default="markdown")
     parser.add_argument("--output", type=Path, help="write the report here instead of stdout")
     parser.add_argument("--framework", default="openssf-baseline")
+    parser.add_argument(
+        "--corpus", type=Path, default=CORPUS_ROOT, help="fixture directory for --framework (default: Baseline's)"
+    )
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.ERROR)
-    report = run_corpus(load_framework(args.framework))
+    report = run_corpus(load_framework(args.framework), args.corpus)
     unexpected, stale = gate(report, load_known_false_pass())
+    cov = coverage(report)
 
     if args.format == "json":
         data = report.to_dict()
@@ -185,9 +216,17 @@ def main() -> int:
             "stale": [f"{k.framework} {k.control_id} {_step(k.step_index, k.handler)} on '{k.fixture}'" for k in stale],
             "passed": not unexpected and not stale,
         }
+        data["coverage"] = {
+            "steps": cov.steps,
+            "steps_tested": cov.steps_tested,
+            "pass_capable": cov.pass_capable,
+            "pass_capable_exposed": cov.pass_capable_exposed,
+            "untested_steps": [f"{c} {_step(i, h)}" for c, i, h in cov.untested_steps],
+            "unexposed_pass_steps": [f"{c} {_step(i, h)}" for c, i, h in cov.unexposed_pass_steps],
+        }
         text = json.dumps(data, indent=2, sort_keys=True) + "\n"
     else:
-        text = render_markdown(report, unexpected, stale)
+        text = render_markdown(report, unexpected, stale, cov)
 
     if args.output:
         args.output.write_text(text, encoding="utf-8")
