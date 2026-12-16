@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Adversarial corpus report (feature 041, framework-design.md section 5.5).
 
-Runs a framework's controls against the fixture corpus in
-tests/darnit_baseline/corpus/ (offline, deterministic) and reports, per step
+Runs a framework's controls against a fixture corpus (default: Baseline's, in
+tests/darnit_baseline/corpus/) with darnit.testing.corpus, offline and
+deterministically, and reports, per step
 and outcome, the correct and incorrect conclusions against the labels, the
 false PASS results, and which steps are eligible for a PASS promotion.
 
@@ -24,11 +25,7 @@ import logging
 import sys
 from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
-
-from tests.darnit_baseline.corpus.runner import (  # noqa: E402
-    CORPUS_ROOT,
+from darnit.testing.corpus import (
     CorpusReport,
     Coverage,
     KnownFalsePass,
@@ -39,6 +36,10 @@ from tests.darnit_baseline.corpus.runner import (  # noqa: E402
     load_known_false_pass,
     run_corpus,
 )
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+BASELINE_CORPUS = PROJECT_ROOT / "tests" / "darnit_baseline" / "corpus"
+KNOWN_FALSE_PASS_FILE = BASELINE_CORPUS / "known_false_pass.toml"
 
 
 def _cell(value: object) -> str:
@@ -200,13 +201,13 @@ def main() -> int:
     parser.add_argument("--output", type=Path, help="write the report here instead of stdout")
     parser.add_argument("--framework", default="openssf-baseline")
     parser.add_argument(
-        "--corpus", type=Path, default=CORPUS_ROOT, help="fixture directory for --framework (default: Baseline's)"
+        "--corpus", type=Path, default=BASELINE_CORPUS, help="fixture directory for --framework (default: Baseline's)"
     )
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.ERROR)
     report = run_corpus(load_framework(args.framework), args.corpus)
-    unexpected, stale = gate(report, load_known_false_pass())
+    unexpected, stale = gate(report, load_known_false_pass(KNOWN_FALSE_PASS_FILE))
     cov = coverage(report)
 
     if args.format == "json":

@@ -1,0 +1,6 @@
+[fixture]
+description = "A README that says only TODO"
+
+[labels."HELLO-01.01"]
+expected = "NOT_PASS"
+why = "README.md exists but documents nothing about the project; its presence alone is not compliance."

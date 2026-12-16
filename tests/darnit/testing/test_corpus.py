@@ -1,4 +1,4 @@
-"""Self-tests for the corpus runner (feature 041 T038).
+"""Self-tests for the corpus runner, ``darnit.testing.corpus`` (feature 041 T038).
 
 A synthetic framework, independent of the Baseline TOML, checks that the
 runner fails on a false PASS by a promoted step and names the step and the
@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.darnit_baseline.corpus.runner import (
+from darnit.testing.corpus import (
     CorpusError,
     Framework,
     KnownFalsePass,

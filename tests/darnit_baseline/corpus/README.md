@@ -4,10 +4,15 @@ Small repositories with human-labelled expected outcomes per control. The
 corpus measures every verification step and gates when a step may conclude
 PASS (feature 041, `docs/architecture/framework-design.md` section 5.5).
 
+The runner is `darnit.testing.corpus`, in darnit-core, so any framework can
+be measured against a corpus of its own in this format. This file documents
+the format and Baseline's corpus.
+
 ## Running it
 
 ```text
-uv run pytest tests/darnit_baseline/corpus/ -v             # the gate and runner self-tests
+uv run pytest tests/darnit_baseline/corpus/ -v             # the gate for openssf-baseline
+uv run pytest tests/darnit/testing/ -v                     # runner self-tests
 uv run python scripts/corpus_report.py --format markdown   # the report (or --format json)
 ```
 
@@ -19,9 +24,8 @@ gate fails.
 ```text
 tests/darnit_baseline/corpus/
 |-- README.md
-|-- runner.py               # loads fixtures, runs the sieve, measures steps
+|-- __init__.py             # CORPUS_ROOT and KNOWN_FALSE_PASS_FILE
 |-- test_corpus.py          # the gate for openssf-baseline
-|-- test_runner.py          # runner self-tests on a synthetic framework
 |-- known_false_pass.toml   # tolerated false PASS results (empty since US5)
 `-- <fixture>/
     |-- labels.toml         # expected outcomes and platform recordings (required)
@@ -54,7 +58,10 @@ change.
 
 The reproducibility framework has its own corpus in
 `tests/darnit_amber/corpus/`, measured by the same runner and gated by
-`tests/darnit_amber/test_repro_corpus_gate.py`. Its `text-signals-only`
+`tests/darnit_amber/test_repro_corpus_gate.py`; darnit-hello's is in
+`tests/darnit_hello/corpus/`, gated by `tests/darnit_hello/test_corpus_gate.py`.
+`darnit.testing.corpus` runs at the highest level a framework's controls
+declare, so none is left out. Its `text-signals-only`
 fixture is the #453 reproduction: workflow text that mentions signing or sets
 `SOURCE_DATE_EPOCH` without the property.
 
@@ -125,7 +132,7 @@ runs only the repository root's `.github/workflows/`.
 
 ## How a fixture runs
 
-`runner.py` copies the fixture (without `labels.toml`) into a scratch
+The runner copies the fixture (without `labels.toml`) into a scratch
 directory and runs `run_sieve_audit` with the framework's controls, built-in
 operator configuration, not-applicable claims ignored, and no model
 (a control waiting for a judgment is PENDING, which is not PASS). Platform

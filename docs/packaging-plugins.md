@@ -297,6 +297,7 @@ The darnit test scaffolding in [`packages/darnit-testchecks/`](../packages/darni
 
 1. **Smoke discovery test** — `pip install -e .` your plugin in CI, then assert the entry point resolves and `register()` returns a protocol-conforming instance.
 2. **End-to-end audit test** — fixture a small repo (a real one if you want, or a `tmp_path` skeleton), run `darnit audit --framework your-framework`, assert specific controls produce the expected status.
+3. **Corpus gate** — label fixture repositories with each control's expected outcome and measure your framework against them with `darnit.testing.corpus`, offline, failing on any false PASS. [`tests/darnit_hello/test_corpus_gate.py`](../tests/darnit_hello/test_corpus_gate.py) is a starting point; the fixture format is in [`tests/darnit_baseline/corpus/README.md`](../tests/darnit_baseline/corpus/README.md) and the contract in `docs/architecture/framework-design.md` section 5.5.
 
 ---
 

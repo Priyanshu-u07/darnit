@@ -1533,6 +1533,8 @@ A control's judged content (section 3.5) does not depend on any other control, s
 
 A corpus of small fixture repositories with human-labelled expected outcomes per control (`tests/darnit_baseline/corpus/<fixture>/labels.toml`: `PASS`, `FAIL`, `NOT_PASS`, or `N/A`) measures every step. A corpus run reports, per step and outcome, the correct and incorrect conclusions against the labels, and fails if any step allowed to conclude PASS produces a false PASS, naming the step and fixture. A step not allowed to conclude PASS is eligible for a `promotion` (section 3.0.1) only with zero false PASS results; the promotion's `corpus` field records the corpus version that justified it. Adding a fixture requires only its files and labels.
 
+The runner is `darnit.testing.corpus`, in darnit-core, so a framework is measured against a corpus of its own in the same format (`run_corpus(load_framework(name), root)`, then `gate`). It runs offline: platform calls are served from each fixture's recordings, with no model and no credentials. Every control the framework declares is measured, at its highest level. The Baseline, Amber, and darnit-hello corpora are gated this way.
+
 ---
 
 ## 6. Plugin Protocol

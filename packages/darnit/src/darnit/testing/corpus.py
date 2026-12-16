@@ -1,8 +1,16 @@
 """Adversarial fixture corpus runner (feature 041, framework-design.md section 5.5).
 
-Runs a framework's controls against every fixture under the corpus root,
+Runs a framework's controls against every fixture under a corpus root,
 offline and deterministically, and measures each step against the fixture's
-human labels. See ``README.md`` in this directory for the fixture format.
+human labels. Any installed framework can be measured against its own
+corpus; ``tests/darnit_baseline/corpus/README.md`` documents the fixture
+format, and a plugin's gate test is a few lines::
+
+    from darnit.testing.corpus import gate, load_framework, run_corpus
+
+    report = run_corpus(load_framework("my-framework"), Path("tests/corpus"))
+    unexpected, _stale = gate(report, [])
+    assert not unexpected
 
 Offline means: platform calls made through ``gh_api_with_status`` are served
 by ``RecordedGhApi`` from the fixture's ``[fixture.platform]`` recordings, and
@@ -36,15 +44,10 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from tests.conftest_helpers import write_stand_in_tool
-
-CORPUS_ROOT = Path(__file__).resolve().parent
 LABELS_FILE = "labels.toml"
-KNOWN_FALSE_PASS_FILE = CORPUS_ROOT / "known_false_pass.toml"
 EXPECTED_VALUES = ("PASS", "FAIL", "NOT_PASS", "N/A")
 OWNER = "corpus"
 BRANCH = "main"
-LEVEL = 3
 RECORDINGS_ENV = "DARNIT_CORPUS_GH_RECORDINGS"
 
 _CONCLUSIONS = frozenset({"PASS", "FAIL", "WARN"})
@@ -315,15 +318,15 @@ def load_fixture(path: Path) -> Fixture:
     )
 
 
-def fixture_dirs(root: Path = CORPUS_ROOT) -> list[Path]:
+def fixture_dirs(root: Path) -> list[Path]:
     return sorted(p for p in root.iterdir() if p.is_dir() and (p / LABELS_FILE).is_file())
 
 
-def load_fixtures(root: Path = CORPUS_ROOT) -> list[Fixture]:
+def load_fixtures(root: Path) -> list[Fixture]:
     return [load_fixture(p) for p in fixture_dirs(root)]
 
 
-def corpus_version(root: Path = CORPUS_ROOT) -> str:
+def corpus_version(root: Path) -> str:
     """Digest over every fixture file and label, in path order."""
     digest = hashlib.sha256()
     files = sorted(
@@ -339,7 +342,8 @@ def corpus_version(root: Path = CORPUS_ROOT) -> str:
     return "sha256:" + digest.hexdigest()
 
 
-def load_known_false_pass(path: Path = KNOWN_FALSE_PASS_FILE) -> list[KnownFalsePass]:
+def load_known_false_pass(path: Path) -> list[KnownFalsePass]:
+    """Accepted false PASSes, each with its task and reason; none when ``path`` does not exist."""
     if not path.is_file():
         return []
     data = tomllib.loads(path.read_text(encoding="utf-8"))
@@ -384,6 +388,15 @@ def framework_from_toml(path: Path) -> Framework:
 
     config = load_framework_config(path)
     return Framework(name=config.metadata.name, controls=load_controls_from_framework(config))
+
+
+def highest_level(framework: Framework) -> int:
+    """The highest level any of ``framework``'s controls declares (at least 1).
+
+    The audit leaves out controls above the level it is given, so measuring at
+    this level leaves none out.
+    """
+    return max((c.level or 0 for c in framework.controls), default=0) or 1
 
 
 def _may_conclude_pass(invocation: Any) -> bool:
@@ -435,7 +448,7 @@ def steps_from_results(results: list[dict[str, Any]], controls: list[Any]) -> li
     """Every step the audit recorded, with its outcome and whether it concluded.
 
     Each ``pass_history`` entry records its step's index and whether it
-    concluded (#505), so the runner reads them from the audit's own output
+    concluded, so the runner reads them from the audit's own output
     instead of wrapping orchestrator internals. The handler name comes from
     the control's own step at that index, not from the entry's display text.
 
@@ -460,6 +473,25 @@ def steps_from_results(results: list[dict[str, Any]], controls: list[Any]) -> li
                 )
             )
     return observations
+
+
+def write_stand_in_tool(bin_dir: Path, name: str, *, stdout: str = "", exit_code: int = 0, script: str = "") -> Path:
+    """Write an executable ``bin_dir/name`` standing in for a real tool such as ``zizmor``.
+
+    It runs ``script`` (POSIX sh, with the tool's arguments as ``$@``),
+    then writes ``stdout`` exactly (nothing when empty) and exits with
+    ``exit_code``.
+    """
+    lines = ["#!/bin/sh", script]
+    if stdout:
+        output = bin_dir / f"{name}.stdout"
+        output.write_text(stdout, encoding="utf-8")
+        lines.append(f"cat '{output}'")
+    lines.append(f"exit {exit_code}")
+    tool = bin_dir / name
+    tool.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    tool.chmod(0o755)
+    return tool
 
 
 def _write_tools(bin_dir: Path, tools: dict[str, dict[str, Any]]) -> None:
@@ -521,8 +553,11 @@ def _builtin_operator_config() -> Any:
     )
 
 
-def run_fixture(fixture: Fixture, framework: Framework) -> FixtureRun:
-    """Audit a copy of ``fixture`` with ``framework``'s controls, offline."""
+def run_fixture(fixture: Fixture, framework: Framework, level: int | None = None) -> FixtureRun:
+    """Audit a copy of ``fixture`` with ``framework``'s controls, offline.
+
+    ``level`` defaults to the framework's highest level, so no control is left out.
+    """
     from darnit.core.utils import RecordedGhApi, set_gh_api_responder
     from darnit.tools.audit import run_sieve_audit
 
@@ -565,7 +600,7 @@ def run_fixture(fixture: Fixture, framework: Framework) -> FixtureRun:
                     fixture.name,
                     str(repo),
                     BRANCH,
-                    LEVEL,
+                    level or highest_level(framework),
                     controls=list(framework.controls),
                     evaluate_claims=False,
                     stop_on_llm=True,
@@ -610,7 +645,7 @@ def judge_control(result: dict[str, Any], expected: str) -> str:
     return "undetermined"
 
 
-def measure(framework: Framework, fixtures: list[Fixture], version: str) -> CorpusReport:
+def measure(framework: Framework, fixtures: list[Fixture], version: str, level: int | None = None) -> CorpusReport:
     """Run every fixture and measure each step and control against the labels."""
     control_ids = {c.control_id for c in framework.controls}
     invocations = {c.control_id: c.metadata.get("handler_invocations") or [] for c in framework.controls}
@@ -626,7 +661,7 @@ def measure(framework: Framework, fixtures: list[Fixture], version: str) -> Corp
         for label in fixture.labels.values():
             counts[label.expected] = counts.get(label.expected, 0) + 1
         fixture_meta[fixture.name] = {"description": fixture.description, "labels": dict(sorted(counts.items()))}
-        run = run_fixture(fixture, framework)
+        run = run_fixture(fixture, framework, level)
         if fixture.plugin is not None:
             fixture_meta[fixture.name]["refused_registrations"] = run.refused_registrations
 
@@ -795,5 +830,6 @@ def gate(report: CorpusReport, known: list[KnownFalsePass]) -> tuple[list[Violat
     return unexpected, stale
 
 
-def run_corpus(framework: Framework, root: Path = CORPUS_ROOT) -> CorpusReport:
-    return measure(framework, load_fixtures(root), corpus_version(root))
+def run_corpus(framework: Framework, root: Path, level: int | None = None) -> CorpusReport:
+    """Measure ``framework`` against every fixture under ``root``."""
+    return measure(framework, load_fixtures(root), corpus_version(root), level)
