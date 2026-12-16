@@ -54,7 +54,14 @@ def framework_definitions(framework: Any) -> dict[str, ContextDefinition]:
     return {key: _runtime_definition(defn) for key, defn in framework.context.definitions.items()}
 
 
-def get_context_definitions(local_path: str) -> dict[str, ContextDefinition]:
+def _framework(framework_name: str | None) -> Any:
+    """The ``FrameworkConfig`` of ``framework_name``, or of the default framework when it is None."""
+    from darnit.config.merger import load_effective_config_auto
+
+    return load_effective_config_auto(framework_name=framework_name)._framework_config
+
+
+def get_context_definitions(local_path: str, framework_name: str | None = None) -> dict[str, ContextDefinition]:
     """Get context definitions from the framework TOML.
 
     This function loads the declarative context definitions from the
@@ -62,16 +69,15 @@ def get_context_definitions(local_path: str) -> dict[str, ContextDefinition]:
 
     Args:
         local_path: Path to the repository (the framework is not read from it)
+        framework_name: The framework whose definitions to load. Without it,
+            the default framework's; a caller that knows which framework it
+            audits passes it, or another installed framework's keys are read.
 
     Returns:
         Dict of context_key -> ContextDefinition
     """
-    from darnit.config.merger import load_effective_config_auto
-
     try:
-        effective_config = load_effective_config_auto()
-        # Access the underlying framework config
-        framework = effective_config._framework_config
+        framework = _framework(framework_name)
         if framework is None:
             return {}
 
@@ -115,13 +121,11 @@ def get_context_definitions_with_detect(
         return {}
 
 
-def _applicable_controls_for_pending(usable: Mapping[str, Any]) -> set[str] | None:
+def _applicable_controls_for_pending(usable: Mapping[str, Any], framework: Any) -> set[str] | None:
     """Control IDs whose ``when`` clause is not excluded by ``usable`` context, or None if unavailable."""
     try:
-        from darnit.config.merger import load_effective_config_auto
         from darnit.config.when_evaluator import evaluate_when
 
-        framework = load_effective_config_auto()._framework_config
         if framework is None or not framework.controls:
             return None
         return {
@@ -141,6 +145,7 @@ def get_pending_context(
     repo: str | None = None,
     *,
     target: str | None = None,
+    framework_name: str | None = None,
 ) -> list[ContextPromptRequest]:
     """Context keys that are candidates or unknown and affect a loaded control.
 
@@ -154,13 +159,22 @@ def get_pending_context(
         owner: Repository owner, for detection (auto-detected from git if not provided)
         repo: Repository name, for detection (auto-detected from git if not provided)
         target: Repository identity the operator named, for operator-side confirmations
+        framework_name: The audited framework (default: the default framework).
+            Its definitions, controls, and threshold are the ones read.
 
     Returns:
         List of ContextPromptRequest sorted by priority (highest first)
     """
     from darnit.config.context_resolve import resolve_context
 
-    definitions = get_context_definitions(local_path)
+    try:
+        framework = _framework(framework_name)
+    except Exception as e:
+        logger.warning(f"Could not load context definitions: {e}")
+        return []
+    if framework is None:
+        return []
+    definitions = framework_definitions(framework)
     if not definitions:
         return []
 
@@ -171,8 +185,15 @@ def get_pending_context(
         owner = owner or detected_owner or None
         repo = repo or detected_repo or None
 
-    resolved = resolve_context(local_path, definitions, target=target, owner=owner, repo=repo)
-    applicable_controls = _applicable_controls_for_pending(resolved.usable())
+    resolved = resolve_context(
+        local_path,
+        definitions,
+        target=target,
+        owner=owner,
+        repo=repo,
+        auto_accept_confidence=framework.context.auto_accept_confidence,
+    )
+    applicable_controls = _applicable_controls_for_pending(resolved.usable(), framework)
 
     pending: list[ContextPromptRequest] = []
     for candidate in resolved.pending(control_ids):

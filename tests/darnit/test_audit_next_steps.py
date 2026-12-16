@@ -14,7 +14,7 @@ from darnit.config.context_schema import (
     ContextType,
     ContextValue,
 )
-from darnit.tools.audit import _get_next_steps_section
+from darnit.tools.audit import _get_next_steps_section, format_results_markdown
 
 # The implementation names its pending-data tool; without it no tool is named (#932).
 _MAP = {"pending_data_tool": "get_pending_data", "bulk_tool": "remediate_audit_findings"}
@@ -165,4 +165,47 @@ class TestGetNextStepsSection:
         """#334: detection asks about the repository the report is for, not "/" when no remote names one."""
         _get_next_steps_section("/repo", {"FAIL": 1}, target=None, owner="octo", repo="hello")
 
-        mock_get_pending.assert_called_once_with("/repo", owner="octo", repo="hello", target=None)
+        mock_get_pending.assert_called_once_with("/repo", owner="octo", repo="hello", target=None, framework_name=None)
+
+    @patch("darnit.config.context_storage.get_pending_context", return_value=[])
+    def test_pending_lookup_is_about_the_audited_framework(self, mock_get_pending):
+        """The pending keys are the audited framework's, not the default framework's."""
+        _get_next_steps_section("/repo", {"FAIL": 1}, framework_name="hello")
+
+        assert mock_get_pending.call_args.kwargs["framework_name"] == "hello"
+
+    @patch("darnit.config.context_storage.get_pending_context", return_value=[])
+    def test_report_with_failures_looks_up_the_audited_framework(self, mock_get_pending):
+        """The remediation section's display name must not replace the framework the pending keys come from."""
+        format_results_markdown(
+            owner="octo",
+            repo="hello",
+            results=[{"id": "T-01", "status": "FAIL", "level": 1, "details": "missing"}],
+            summary={"PASS": 0, "FAIL": 1, "WARN": 0, "N/A": 0, "ERROR": 0, "total": 1},
+            compliance={1: False},
+            level=1,
+            local_path="/repo",
+            remediation_map={**_MAP, "framework_name": "OpenSSF Baseline"},
+            framework_name="openssf-baseline",
+        )
+
+        assert mock_get_pending.call_args.kwargs["framework_name"] == "openssf-baseline"
+
+
+class TestNextStepsReadOnlyTheAuditedFramework:
+    """With another framework installed, its context keys are not asked for in this framework's report."""
+
+    def test_framework_without_context_asks_for_none(self, tmp_path):
+        (tmp_path / ".git").mkdir()
+
+        output = "\n".join(_get_next_steps_section(str(tmp_path), {"WARN": 1}, framework_name="hello"))
+
+        assert "Confirm project context" not in output
+        assert "Step 1: Review manual controls" in output
+
+    def test_default_framework_still_asks_for_its_own(self, tmp_path):
+        (tmp_path / ".git").mkdir()
+
+        output = "\n".join(_get_next_steps_section(str(tmp_path), {"WARN": 1}, framework_name="openssf-baseline"))
+
+        assert "Step 1: Confirm project context" in output

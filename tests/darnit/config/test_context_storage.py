@@ -236,6 +236,14 @@ class TestGetPendingContext:
         assert pending["maintainers"].candidate.origin.kind == "stored_unconfirmed"
         assert pending["governance_model"].candidate.value == "bdfl"
 
+    def test_reads_only_the_named_frameworks_keys(self, tmp_path: Path) -> None:
+        """Another installed framework's keys are not pending for a framework that defines none."""
+        (tmp_path / ".git").mkdir()
+
+        assert get_context_definitions(str(tmp_path), "hello") == {}
+        assert get_pending_context(str(tmp_path), framework_name="hello") == []
+        assert get_pending_context(str(tmp_path), framework_name="openssf-baseline")
+
     def test_writes_nothing(self, tmp_path: Path) -> None:
         """Feature 042 (FR-001): listing pending context never writes."""
         (tmp_path / ".git").mkdir()

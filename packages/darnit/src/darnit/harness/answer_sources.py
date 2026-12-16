@@ -113,13 +113,15 @@ class ProjectYamlAnswerSource:
     confirmed, with a matching confirmation record. A stored value without a
     record is a candidate and is not an answer. A missing or unreadable
     ``.project/`` yields an empty source (no exception; adapter returns None
-    from every ``get_answer``).
+    from every ``get_answer``). Only ``framework_name``'s context keys are
+    read (default: the default framework's).
     """
 
     name = "project_yaml"
 
-    def __init__(self, local_path: str) -> None:
+    def __init__(self, local_path: str, framework_name: str | None = None) -> None:
         self._local_path = local_path
+        self._framework_name = framework_name
         self._answers: dict[str, str] = {}
         self._load()
 
@@ -127,8 +129,12 @@ class ProjectYamlAnswerSource:
         """Read confirmed values. Silent on failure."""
         try:
             from darnit.config.context_resolve import resolve_context
+            from darnit.config.context_storage import framework_definitions
+            from darnit.config.merger import load_effective_config_auto
 
-            usable = resolve_context(self._local_path, detect=False).usable()
+            framework = load_effective_config_auto(framework_name=self._framework_name)._framework_config
+            definitions = framework_definitions(framework) if framework is not None else {}
+            usable = resolve_context(self._local_path, definitions, detect=False).usable()
         except Exception as exc:
             logger.debug(
                 "ProjectYamlAnswerSource(%s): resolve_context failed: %s",

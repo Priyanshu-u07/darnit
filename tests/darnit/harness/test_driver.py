@@ -23,6 +23,9 @@ from darnit.harness.answer_sources import AnswerResolver
 from darnit.harness.driver import HarnessRun, HarnessSetupError, _redact_secrets
 from darnit.sieve.models import PassOutcome
 
+# conftest stubs the framework's pending-context enumerator for every test; this is the real one.
+_ENUMERATE_FRAMEWORK_PENDING = HarnessRun._enumerate_framework_pending
+
 
 def _run(coro):
     return asyncio.new_event_loop().run_until_complete(coro)
@@ -845,3 +848,15 @@ class TestModelOnErrorResponses:
         assert response.status == PassOutcome.ERROR
         assert response.error_class == "evaluation"
         assert "ValueError" in response.reasoning
+
+
+class TestFrameworkPendingContext:
+    """The harness asks only the audited framework's context questions."""
+
+    def test_framework_without_context_has_no_questions(self, tmp_path: Path) -> None:
+        (tmp_path / ".git").mkdir()
+        hello = HarnessRun(local_path=str(tmp_path), framework_name="hello")
+        baseline = HarnessRun(local_path=str(tmp_path), framework_name="openssf-baseline")
+
+        assert _ENUMERATE_FRAMEWORK_PENDING(hello) == []
+        assert _ENUMERATE_FRAMEWORK_PENDING(baseline)

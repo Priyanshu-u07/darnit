@@ -1482,6 +1482,7 @@ def cmd_harness(args: argparse.Namespace) -> int:
         resolver = HarnessRun.build_default_resolver(
             local_path=repo_path,
             answers_path=answers_path,
+            framework_name=getattr(args, "framework", None),
         )
     except AnswerSourceLoadError as exc:
         _emit_exit_summary(f"setup_error, {exc}", HarnessExitCode.SETUP_ERROR)

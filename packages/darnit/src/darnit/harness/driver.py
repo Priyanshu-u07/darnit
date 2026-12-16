@@ -140,6 +140,7 @@ class HarnessRun:
         cls,
         local_path: str,
         answers_path: str | None = None,
+        framework_name: str | None = None,
     ) -> AnswerResolver:
         """Compose the default resolver per research.md R3.
 
@@ -150,9 +151,10 @@ class HarnessRun:
            parse failure; the caller wraps this in HarnessSetupError.
 
         Later sources OVERRIDE earlier (contract AS-6): ``--answers`` wins.
+        ``framework_name`` is the audited framework, whose context keys are read.
         """
         resolver = AnswerResolver()
-        resolver.add(ProjectYamlAnswerSource(local_path))
+        resolver.add(ProjectYamlAnswerSource(local_path, framework_name))
         if answers_path:
             resolver.add(FileAnswerSource(answers_path))
         return resolver
@@ -630,7 +632,7 @@ class HarnessRun:
         try:
             from darnit.config.context_storage import get_pending_context
 
-            return list(get_pending_context(self.local_path, target=self.target))
+            return list(get_pending_context(self.local_path, target=self.target, framework_name=self.framework_name))
         except Exception as exc:
             logger.debug("get_pending_context failed: %s", exc)
             return []

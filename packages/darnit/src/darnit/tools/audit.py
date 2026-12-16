@@ -432,6 +432,7 @@ def _resolve_audit_context(
     owner: str | None = None,
     repo: str | None = None,
     detect_keys: set[str] | None = None,
+    auto_accept_confidence: float | None = None,
 ) -> Any:
     """The context resolver's view for an audit, or None when it cannot be read (non-fatal)."""
     try:
@@ -446,6 +447,7 @@ def _resolve_audit_context(
             repo=repo,
             detect=bool(detect_keys),
             detect_keys=detect_keys,
+            auto_accept_confidence=auto_accept_confidence,
         )
     except Exception as e:  # noqa: BLE001 - context must not break an audit
         logger.debug("Context resolution failed (non-fatal): %s", e)
@@ -1071,6 +1073,7 @@ def run_sieve_audit(
         owner=owner,
         repo=repo,
         detect_keys=detect_keys,
+        auto_accept_confidence=framework.context.auto_accept_confidence if framework is not None else None,
     )
     usable_project = resolved_context.usable() if resolved_context is not None else {}
     project_context, detected_context, repository_values = _applicability_context(
@@ -1637,7 +1640,7 @@ def format_results_markdown(
             else "remediate_audit_findings"
         )
         branch_name = remediation_map.get("branch_name", "fix/compliance") if remediation_map else "fix/compliance"
-        framework_name = remediation_map.get("framework_name", "Compliance") if remediation_map else "Compliance"
+        remediation_label = remediation_map.get("framework_name", "Compliance") if remediation_map else "Compliance"
 
         if remediation_suggestions:
             lines.append("### Available MCP Tools")
@@ -1677,11 +1680,11 @@ def format_results_markdown(
         lines.append("")
         lines.append("# 3. Commit the changes")
         lines.append(
-            f'commit_remediation_changes(message="Add {framework_name} compliance files", local_path="/path/to/repo")'
+            f'commit_remediation_changes(message="Add {remediation_label} compliance files", local_path="/path/to/repo")'
         )
         lines.append("")
         lines.append("# 4. Open a pull request")
-        lines.append(f'create_remediation_pr(title="{framework_name} Compliance", local_path="/path/to/repo")')
+        lines.append(f'create_remediation_pr(title="{remediation_label} Compliance", local_path="/path/to/repo")')
         lines.append("```")
         lines.append("")
         lines.append("Use `get_remediation_status()` at any time to check current git state and next steps.")
@@ -1694,7 +1697,13 @@ def format_results_markdown(
 
     # Add "Next Steps" section with ordered agent directives
     next_steps_lines = _get_next_steps_section(
-        local_path, summary, target=target, owner=owner, repo=repo, remediation_map=remediation_map
+        local_path,
+        summary,
+        target=target,
+        owner=owner,
+        repo=repo,
+        remediation_map=remediation_map,
+        framework_name=framework_name,
     )
     if next_steps_lines:
         lines.extend(next_steps_lines)
@@ -1826,6 +1835,7 @@ def _get_next_steps_section(
     owner: str | None = None,
     repo: str | None = None,
     remediation_map: dict[str, Any] | None = None,
+    framework_name: str | None = None,
 ) -> list[str]:
     """Get the "Next Steps" section with ordered agent directives.
 
@@ -1846,6 +1856,8 @@ def _get_next_steps_section(
         remediation_map: The implementation's tool names (see
             :func:`format_results_markdown`). A step names a tool only when
             the map gives it (``pending_data_tool``, ``bulk_tool``) (#932).
+        framework_name: The audited framework, whose context keys are the
+            pending ones (default: the default framework)
 
     Returns:
         List of markdown lines, or empty list when no steps apply
@@ -1862,7 +1874,9 @@ def _get_next_steps_section(
         try:
             from darnit.config.context_storage import get_pending_context
 
-            pending_context = get_pending_context(local_path, owner=owner or None, repo=repo or None, target=target)
+            pending_context = get_pending_context(
+                local_path, owner=owner or None, repo=repo or None, target=target, framework_name=framework_name
+            )
         except ImportError:
             logger.debug("Context storage not available for next steps section")
         except Exception as e:
